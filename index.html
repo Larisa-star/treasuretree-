@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Лабиринт «Сокровенное Дерево»</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    background: #123524; color: #eaf5ee; text-align: center;
+    padding: 12px; user-select: none;
+  }
+  h1 { font-size: 26px; margin: 6px 0 2px; }
+  .mode { font-size: 14px; opacity: .85; margin: 2px 0; }
+  .tip {
+    font-size: 12.5px; color: #ffe6a0; background: rgba(255,255,255,.06);
+    border-radius: 10px; padding: 7px 10px; margin: 8px auto; max-width: 420px;
+    line-height: 1.4;
+  }
+  .card {
+    background: #fff; border-radius: 18px; padding: 14px;
+    max-width: 460px; margin: 8px auto; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+  }
+  .hint { font-size: 13px; color: #333; margin: 8px auto; max-width: 420px; line-height: 1.4; }
+  canvas {
+    width: 100%; max-width: 420px; height: auto; touch-action: none;
+    border-radius: 10px; background: #eaf6ff;
+  }
+  .counter { color: #123524; font-size: 17px; font-weight: 700; margin: 10px 0 4px; }
+  .digrow {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin: 8px auto 4px; color: #123524; font-size: 14px; font-weight: 600;
+  }
+  .digrow button {
+    width: auto; padding: 8px 14px; font-size: 14px; border-radius: 10px;
+    background: #f0a500; color: #3a2a00;
+  }
+  .digrow button:disabled { background: #ddd; color: #999; cursor: default; }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 420px; margin: 6px auto; }
+  button {
+    border: none; border-radius: 12px; padding: 14px 8px; font-size: 15px;
+    font-weight: 700; color: #fff; cursor: pointer;
+  }
+  .b-new { background: #2e9e5b; }
+  .b-sol { background: #8e44ad; }
+  .b-res { background: #e05555; }
+  .b-prn { background: #2f7fd1; }
+  .b-png { background: #d35400; grid-column: 1 / -1; }
+  button:active { filter: brightness(.9); }
+  footer { font-size: 13px; opacity: .8; margin: 14px 0 6px; }
+</style>
+</head>
+<body>
+  <h1>🌳 Лабиринт «Сокровенное Дерево»</h1>
+  <div class="mode" id="modeLine">Режим: … · цифр: …</div>
+
+  <div class="tip">💡 «🎲 Новый лабиринт» — всегда 10 цифр. Хочешь сложнее — жми «➕ ещё цифра» (до 15).</div>
+
+  <div class="card">
+    <div class="hint">Проведи линию пальцем от <b>IN</b> (зелёный) до <b>OUT</b> (красный) — все цифры соберутся по дороге.</div>
+    <canvas id="cv" width="840" height="840"></canvas>
+
+    <div class="counter" id="counter">Собрано цифр: 0 из 0</div>
+
+    <div class="digrow">
+      <span>Цифр: <b id="digVal">10</b></span>
+      <button id="btnAdd" onclick="addDigit()">➕ ещё цифра</button>
+    </div>
+
+    <div class="btns">
+      <button class="b-new" onclick="newMaze()">🎲 Новый лабиринт</button>
+      <button class="b-sol" onclick="toggleSol()">👁 Решение</button>
+      <button class="b-res" onclick="resetPath()">🔄 Сбросить</button>
+      <button class="b-prn" onclick="printSheet()">🖨 Печать</button>
+      <button class="b-png" onclick="downloadSheet()">💾 Скачать PNG-лист 4K (задание + ответ, ч/б)</button>
+    </div>
+  </div>
+
+  <footer>Развивай логику играючи · Telegram @LarisaM</footer>
+
+<script>
+/* ===== ПАРАМЕТРЫ ===== */
+const N = 18;
+const MIN_DIG = 10, MAX_DIG = 15;
+let digits = MIN_DIG;
+let mode = 0;
+const modeNames = ['Собери все по пути', 'Собери в любом порядке', 'Собери по порядку'];
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const PAD = 30;
+const cell = (cv.width - PAD*2) / N;
+
+let grid, inCell, outCell, numbers, solutionCells;
+let userPath = [];
+let showSol = false;
+let collected = new Set();
+
+function rnd(){ return Math.random(); }
+
+/* ===== ГЕНЕРАЦИЯ ===== */
+function buildMaze(){
+  grid = Array.from({length:N},()=>Array.from({length:N},()=>({t:true,r:true,b:true,l:true,v:false})));
+  let stack=[], cx=0, cy=0;
+  grid[0][0].v=true; stack.push([0,0]);
+  const dirs=[[0,-1,'t','b'],[1,0,'r','l'],[0,1,'b','t'],[-1,0,'l','r']];
+  while(stack.length){
+    [cx,cy]=stack[stack.length-1];
+    const opts=[];
+    for(const[dx,dy,w1,w2] of dirs){
+      const nx=cx+dx, ny=cy+dy;
+      if(nx>=0&&nx<N&&ny>=0&&ny<N&&!grid[ny][nx].v) opts.push([nx,ny,w1,w2]);
+    }
+    if(opts.length){
+      const [nx,ny,w1,w2]=opts[Math.floor(rnd()*opts.length)];
+      grid[cy][cx][w1]=false; grid[ny][nx][w2]=false;
+      grid[ny][nx].v=true; stack.push([nx,ny]);
+    } else stack.pop();
+  }
+}
+
+function solve(a,b){
+  const q=[a], prev={}; prev[a.x+','+a.y]=null;
+  while(q.length){
+    const c=q.shift();
+    if(c.x===b.x&&c.y===b.y) break;
+    const g=grid[c.y][c.x]; const nb=[];
+    if(!g.t) nb.push({x:c.x,y:c.y-1});
+    if(!g.r) nb.push({x:c.x+1,y:c.y});
+    if(!g.b) nb.push({x:c.x,y:c.y+1});
+    if(!g.l) nb.push({x:c.x-1,y:c.y});
+    for(const n of nb){ const k=n.x+','+n.y; if(!(k in prev)){prev[k]=c; q.push(n);} }
+  }
+  let cur=b, out=[]; while(cur){ out.push(cur); cur=prev[cur.x+','+cur.y]; }
+  return out.reverse();
+}
+
+function edgeCell(){
+  const s=Math.floor(rnd()*4);
+  if(s===0) return {x:Math.floor(rnd()*N),y:0};
+  if(s===1) return {x:N-1,y:Math.floor(rnd()*N)};
+  if(s===2) return {x:Math.floor(rnd()*N),y:N-1};
+  return {x:0,y:Math.floor(rnd()*N)};
+}
+
+function regenerate(){
+  buildMaze();
+  do { inCell=edgeCell(); outCell=edgeCell(); }
+  while(Math.abs(inCell.x-outCell.x)+Math.abs(inCell.y-outCell.y) < N);
+  solutionCells = solve(inCell,outCell);
+
+  const inner = solutionCells.slice(2, solutionCells.length-2);
+  numbers=[];
+  let want = digits;
+  if(inner.length>=want){
+    const step=inner.length/want;
+    for(let i=0;i<want;i++){
+      const c=inner[Math.floor(i*step + step/2)];
+      numbers.push({x:c.x,y:c.y,n:0});
+    }
+  } else {
+    for(const c of inner) numbers.push({x:c.x,y:c.y,n:0});
+    digits=numbers.length;
+  }
+  const labels=[...Array(numbers.length).keys()].map(i=>i+1);
+  for(let i=labels.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[labels[i],labels[j]]=[labels[j],labels[i]];}
+  numbers.forEach((o,i)=>o.n=labels[i]);
+
+  resetPath();
+  showSol=false;
+  updateUI();
+  draw();
+}
+
+function newMaze(){
+  digits = MIN_DIG;
+  mode = Math.floor(rnd()*3);
+  regenerate();
+}
+
+function addDigit(){
+  if(digits < MAX_DIG){ digits++; regenerate(); }
+}
+
+function updateUI(){
+  document.getElementById('digVal').textContent = digits;
+  document.getElementById('btnAdd').disabled = (digits >= MAX_DIG);
+  document.getElementById('modeLine').textContent = `Режим: ${modeNames[mode]} · цифр: ${digits}`;
+}
+
+function resetPath(){
+  userPath = [{x:inCell.x,y:inCell.y}];
+  collected = new Set();
+  updateCounter();
+  draw();
+}
+
+function toggleSol(){ showSol=!showSol; draw(); }
+
+/* ===== РИСОВАНИЕ (экран, цветное) ===== */
+function cx2px(x){ return PAD + x*cell + cell/2; }
+function cy2px(y){ return PAD + y*cell + cell/2; }
+
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.fillStyle='#eaf6ff'; ctx.fillRect(0,0,cv.width,cv.height);
+
+  ctx.strokeStyle='#1e3a2b'; ctx.lineWidth=4; ctx.lineCap='round';
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const g=grid[y][x], px=PAD+x*cell, py=PAD+y*cell;
+    ctx.beginPath();
+    if(g.t){ctx.moveTo(px,py);ctx.lineTo(px+cell,py);}
+    if(g.r){ctx.moveTo(px+cell,py);ctx.lineTo(px+cell,py+cell);}
+    if(g.b){ctx.moveTo(px,py+cell);ctx.lineTo(px+cell,py+cell);}
+    if(g.l){ctx.moveTo(px,py);ctx.lineTo(px,py+cell);}
+    ctx.stroke();
+  }
+
+  // РЕШЕНИЕ — фиолетовое (на экране)
+  if(showSol){
+    ctx.strokeStyle='#8e44ad'; ctx.lineWidth=cell*0.38; ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.beginPath();
+    solutionCells.forEach((c,i)=>{ const px=cx2px(c.x),py=cy2px(c.y); i?ctx.lineTo(px,py):ctx.moveTo(px,py); });
+    ctx.stroke();
+  }
+
+  // ПУТЬ ИГРОКА — красный поверх
+  if(userPath.length>1){
+    ctx.strokeStyle='#e02b2b'; ctx.lineWidth=cell*0.26; ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.beginPath();
+    userPath.forEach((c,i)=>{ const px=cx2px(c.x),py=cy2px(c.y); i?ctx.lineTo(px,py):ctx.moveTo(px,py); });
+    ctx.stroke();
+  }
+
+  drawMark(inCell,'#2e9e5b','IN');
+  drawMark(outCell,'#e02b2b','OUT');
+
+  const R = cell*0.42;
+  numbers.forEach(o=>{
+    const px=cx2px(o.x), py=cy2px(o.y);
+    ctx.beginPath(); ctx.arc(px,py,R,0,7);
+    ctx.fillStyle = collected.has(o.n) ? '#b9f0c6' : '#bfe4ff';
+    ctx.fill();
+    ctx.lineWidth=3; ctx.strokeStyle='#0a3a66'; ctx.stroke();
+    ctx.fillStyle='#000'; ctx.font=`bold ${Math.round(cell*0.55)}px Arial`;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(o.n, px, py+1);
+  });
+}
+
+function drawMark(c,color,label){
+  const px=cx2px(c.x), py=cy2px(c.y), R=cell*0.40;
+  ctx.beginPath(); ctx.arc(px,py,R,0,7); ctx.fillStyle=color; ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font=`bold ${Math.round(cell*0.34)}px Arial`;
+  ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(label,px,py);
+}
+
+function updateCounter(){
+  document.getElementById('counter').textContent = `Собрано цифр: ${collected.size} из ${digits}`;
+}
+
+/* ===== ВВОД (линия фиксируется + секретное прилипание) ===== */
+function pointToCell(ev){
+  const r=cv.getBoundingClientRect();
+  const t=ev.touches?ev.touches[0]:ev;
+  const sx=(t.clientX-r.left)/r.width*cv.width;
+  const sy=(t.clientY-r.top)/r.height*cv.height;
+  const x=Math.floor((sx-PAD)/cell), y=Math.floor((sy-PAD)/cell);
+  if(x<0||x>=N||y<0||y>=N) return null;
+  return {x,y};
+}
+
+let drawing=false;
+
+function tryExtend(cell){
+  if(!cell) return;
+  const last=userPath[userPath.length-1];
+  if(cell.x===last.x&&cell.y===last.y) return;
+
+  if(userPath.length>=2){
+    const prev=userPath[userPath.length-2];
+    if(cell.x===prev.x&&cell.y===prev.y){ userPath.pop(); afterMove(); return; }
+  }
+
+  const dx=cell.x-last.x, dy=cell.y-last.y;
+  if(Math.abs(dx)+Math.abs(dy)!==1) return;
+  const g=grid[last.y][last.x];
+  if(dx===1&&g.r) return;
+  if(dx===-1&&g.l) return;
+  if(dy===1&&g.b) return;
+  if(dy===-1&&g.t) return;
+  userPath.push({x:cell.x,y:cell.y});
+
+  if(showSol) autoFollowSolution();
+  afterMove();
+}
+
+function autoFollowSolution(){
+  const last=userPath[userPath.length-1];
+  const idx=solutionCells.findIndex(c=>c.x===last.x&&c.y===last.y);
+  if(idx<0) return;
+  let steps=0;
+  for(let i=idx+1; i<solutionCells.length && steps<2; i++, steps++){
+    const c=solutionCells[i];
+    const cur=userPath[userPath.length-1];
+    if(cur.x===c.x&&cur.y===c.y) continue;
+    userPath.push({x:c.x,y:c.y});
+  }
+}
+
+function afterMove(){
+  collected=new Set();
+  for(const c of userPath){
+    const num=numbers.find(o=>o.x===c.x&&o.y===c.y);
+    if(num) collected.add(num.n);
+  }
+  updateCounter();
+  draw();
+  const last=userPath[userPath.length-1];
+  if(last.x===outCell.x&&last.y===outCell.y && collected.size===digits){
+    setTimeout(()=>alert('🎉 Победа! Все цифры собраны!'),50);
+  }
+}
+
+cv.addEventListener('pointerdown',e=>{ drawing=true; tryExtend(pointToCell(e)); });
+cv.addEventListener('pointermove',e=>{ if(drawing){ e.preventDefault(); tryExtend(pointToCell(e)); }});
+cv.addEventListener('pointerup',()=>{ drawing=false; });
+cv.addEventListener('pointerleave',()=>{ drawing=false; });
+cv.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+
+/* ===== РИСОВАНИЕ ОДНОГО ЛАБИРИНТА Ч/Б В ЗАДАННЫЙ КОНТЕКСТ ===== */
+/* x — контекст, ox/oy — смещение, S — сторона квадрата в пикселях */
+function drawMazeBW(x, ox, oy, S, withSol){
+  const pad = S * (PAD / cv.width);
+  const CL = (S - pad*2) / N;
+  const k  = S / cv.width;
+
+  // белый фон плитки
+  x.fillStyle='#ffffff'; x.fillRect(ox, oy, S, S);
+
+  // стены — чёрные
+  x.strokeStyle='#000000'; x.lineWidth=Math.max(2, 4*k); x.lineCap='round';
+  for(let yy=0;yy<N;yy++)for(let xx=0;xx<N;xx++){
+    const g=grid[yy][xx], px=ox+pad+xx*CL, py=oy+pad+yy*CL;
+    x.beginPath();
+    if(g.t){x.moveTo(px,py);x.lineTo(px+CL,py);}
+    if(g.r){x.moveTo(px+CL,py);x.lineTo(px+CL,py+CL);}
+    if(g.b){x.moveTo(px,py+CL);x.lineTo(px+CL,py+CL);}
+    if(g.l){x.moveTo(px,py);x.lineTo(px,py+CL);}
+    x.stroke();
+  }
+
+  // решение — серое
+  if(withSol){
+    x.strokeStyle='#8a8a8a'; x.lineWidth=CL*0.3; x.lineJoin='round'; x.lineCap='round';
+    x.beginPath();
+    solutionCells.forEach((cc,i)=>{
+      const px=ox+pad+cc.x*CL+CL/2, py=oy+pad+cc.y*CL+CL/2;
+      i?x.lineTo(px,py):x.moveTo(px,py);
+    });
+    x.stroke();
+  }
+
+  // цифры — белый кружок, чёрная обводка, чёрная цифра
+  const R=CL*0.42;
+  numbers.forEach(o=>{
+    const px=ox+pad+o.x*CL+CL/2, py=oy+pad+o.y*CL+CL/2;
+    x.beginPath(); x.arc(px,py,R,0,7); x.fillStyle='#ffffff'; x.fill();
+    x.lineWidth=Math.max(2,3*k); x.strokeStyle='#000000'; x.stroke();
+    x.fillStyle='#000000'; x.font=`bold ${Math.round(CL*0.55)}px Arial`;
+    x.textAlign='center'; x.textBaseline='middle'; x.fillText(o.n,px,py);
+  });
+
+  // IN / OUT — чёрные кружки, белые буквы
+  [[inCell,'IN'],[outCell,'OUT']].forEach(([cc,lbl])=>{
+    const px=ox+pad+cc.x*CL+CL/2, py=oy+pad+cc.y*CL+CL/2;
+    x.beginPath(); x.arc(px,py,CL*0.4,0,7); x.fillStyle='#000000'; x.fill();
+    x.fillStyle='#ffffff'; x.font=`bold ${Math.round(CL*0.3)}px Arial`;
+    x.textAlign='center'; x.textBaseline='middle'; x.fillText(lbl,px,py);
+  });
+}
+
+/* ===== PNG-ЛИСТ 4K: пустой слева + ответ справа, сгиб посередине ===== */
+function buildSheetCanvas(){
+  const S = 2000;          // сторона каждого лабиринта
+  const M = 80;            // поля вокруг
+  const GAP = 120;         // зазор по центру (для сгиба)
+  const W = M + S + GAP + S + M;   // ширина листа (~4320 = 4K)
+  const H = M + S + M;             // высота листа
+
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+
+  // весь лист белый
+  x.fillStyle='#ffffff'; x.fillRect(0,0,W,H);
+
+  // левый — ПУСТОЕ задание
+  drawMazeBW(x, M, M, S, false);
+  // правый — ОТВЕТ (серая линия)
+  drawMazeBW(x, M + S + GAP, M, S, true);
+
+  // линия сгиба по центру (тонкая пунктирная)
+  const foldX = M + S + GAP/2;
+  x.strokeStyle='#bbbbbb'; x.lineWidth=3;
+  x.setLineDash([16,16]);
+  x.beginPath(); x.moveTo(foldX, M*0.4); x.lineTo(foldX, H - M*0.4); x.stroke();
+  x.setLineDash([]);
+
+  return c;
+}
+
+function downloadSheet(){
+  const c = buildSheetCanvas();
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/png');
+  a.download = 'labirint-list-4k.png';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+/* ===== ПЕЧАТЬ (тот же лист) ===== */
+function printSheet(){
+  const c = buildSheetCanvas();
+  const data = c.toDataURL('image/png');
+  const w = window.open('','_blank');
+  w.document.write(`
+    <html><head><title>Печать</title>
+    <style>@page{size:landscape;margin:6mm;} body{margin:0;text-align:center;}
+    img{width:100%;height:auto;}</style></head>
+    <body><img src="${data}">
+    <script>window.onload=function(){setTimeout(function(){window.print();},400);}<\/script>
+    </body></html>`);
+  w.document.close();
+}
+
+/* старт */
+newMaze();
+</script>
+</body>
+</html>
